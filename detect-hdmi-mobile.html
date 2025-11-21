@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1" />
+  <title>Detectar entrada HDMI (móvil)</title>
+  <style>
+    :root{font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif}
+    body{margin:0;padding:16px;background:#0f172a;color:#e6eef8}
+    .card{background:#0b1220;border-radius:12px;padding:14px;box-shadow:0 6px 20px rgba(2,6,23,.6)}
+    h1{font-size:18px;margin:0 0 8px}
+    p{margin:8px 0;color:#bcd3ee}
+    button,select{font-size:16px;padding:10px;border-radius:8px;border:1px solid #1f2937;background:#071029;color:inherit}
+    video{width:100%;border-radius:8px;margin-top:10px;background:#000}
+    .status{margin-top:10px;padding:10px;border-radius:8px;background:#061022;color:#aee3a1}
+    .warn{background:#42221a;color:#ffd6c2}
+    .row{display:flex;gap:8px;margin-top:8px}
+    @media(min-width:640px){body{padding:28px}} 
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Detectar entrada HDMI (versión móvil)</h1>
+    <p>NOTA: los navegadores <strong>no pueden leer</strong> directamente una "entrada HDMI". Este HTML detecta <em>dispositivos de captura</em> que el sistema expone como cámaras (por ejemplo, tarjetas capturadoras HDMI via USB). Funciona en <strong>HTTPS</strong> o <strong>localhost</strong>.</p>
+
+    <p>Pasos rápidos:</p>
+    <ol>
+      <li>Conecta tu captura HDMI por USB (OTG) al celular.</li>
+      <li>Pulsa <em>Detectar</em> y otorga permiso a cámara/micro si el navegador lo pide.</li>
+      <li>Si aparece un dispositivo cuyo nombre contiene "HDMI", "Capture", "UVC", "Cam Link", se marcará como probable entrada HDMI.</li>
+    </ol>
+
+    <div class="row">
+      <button id="detectBtn">Detectar</button>
+      <select id="devices" aria-label="Lista de dispositivos"></select>
+      <button id="openBtn">Abrir</button>
+    </div>
+
+    <video id="preview" autoplay playsinline></video>
+
+    <div id="result" class="status">Estado: sin detectar</div>
+    <div id="note" class="warn" style="display:none;margin-top:10px;padding:10px;border-radius:8px">Recuerda: debes dar permiso al navegador y usar HTTPS / localhost.</div>
+
+    <p style="margin-top:12px;color:#8fb5e0;font-size:13px">Heurística usada: busca en la lista de dispositivos nombres que contengan palabras clave típicas de capturadoras. Si no ves nada, puede que el adaptador no sea UVC o que el sistema no lo exponga como cámara.</p>
+  </div>
+
+  <script>
+    const detectBtn = document.getElementById('detectBtn');
+    const devicesSel = document.getElementById('devices');
+    const openBtn = document.getElementById('openBtn');
+    const preview = document.getElementById('preview');
+    const result = document.getElementById('result');
+    const note = document.getElementById('note');
+
+    const KEYWORDS = ['hdmi','capture','capture','uvc','cam link','video capture','usb video','avstream','easycap','blackmagic','elgato','epiphan','magewell','bmd','camlink'];
+
+    function containsKeyword(label){
+      if(!label) return false;
+      const l = label.toLowerCase();
+      return KEYWORDS.some(k => l.includes(k));
+    }
+
+    async function ensurePermissions(){
+      try{
+        note.style.display = 'none';
+        const s = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+        s.getTracks().forEach(t => t.stop());
+      }catch(err){
+        note.style.display = '';
+        console.warn('Permiso denegado o sin cámara:', err);
+        throw err;
+      }
+    }
+
+    async function listarDevices(){
+      const all = await navigator.mediaDevices.enumerateDevices();
+      const cams = all.filter(d => d.kind === 'videoinput');
+      devicesSel.innerHTML = '';
+      cams.forEach((c,i)=>{
+        const opt = document.createElement('option');
+        opt.value = c.deviceId;
+        opt.textContent = c.label || ('Cámara ' + (i+1));
+        devicesSel.appendChild(opt);
+      });
+      return cams;
+    }
+
+    detectBtn.addEventListener('click', async () => {
+      result.textContent = 'Estado: buscando...';
+      try{
+        await ensurePermissions();
+        const cams = await listarDevices();
+        if(cams.length === 0){
+          result.textContent = 'Estado: no se encontraron cámaras/capturadoras';
+          return;
+        }
+
+        const matches = cams.filter(c => containsKeyword(c.label));
+        if(matches.length){
+          result.textContent = 'Posible entrada HDMI detectada: ' + matches.map(m => (m.label || m.deviceId)).join(', ');
+        } else {
+          result.textContent = 'No se detectó nombrado obvio de HDMI. Revisa la lista y prueba abrir cada dispositivo manualmente.';
+        }
+      }catch(e){
+        result.textContent = 'Estado: no se pudo acceder a dispositivos';
+      }
+    });
+
+    openBtn.addEventListener('click', async () => {
+      const id = devicesSel.value;
+      if(!id){ result.textContent = 'Selecciona un dispositivo primero (Detectar).'; return; }
+      try{
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: id } }, audio: true });
+        preview.srcObject = stream;
+        result.textContent = 'Mostrando: ' + (devicesSel.selectedOptions[0]?.text || 'dispositivo');
+
+        const track = stream.getVideoTracks()[0];
+        if(track){
+          track.onended = () => {
+            result.textContent = 'La pista de video terminó (posible desconexión)';
+            preview.srcObject = null;
+          };
+        }
+      }catch(err){
+        console.error(err);
+        result.textContent = 'No se pudo abrir el dispositivo. Revisá permisos o que el dispositivo soporte UVC.';
+      }
+    });
+
+    (async ()=>{
+      try{ await listarDevices(); }catch(e){}
+    })();
+  </script>
+</body>
+</html>
